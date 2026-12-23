@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mimi wasm test</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --line: #e2e1dc; --accent: #2f6fdf; --accent-text: #ffffff;
+    --ok: #1f8a4c; --bad: #c4372f; --code: #f0efea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9b9a94;
+      --line: #34332f; --accent: #6d9bf0; --accent-text: #0d0d0c;
+      --ok: #4cc27f; --bad: #f07067; --code: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  section {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px; margin-bottom: 14px;
+  }
+  h2 { font-size: 15px; margin: 0 0 10px; display: flex; gap: 8px; align-items: center; }
+  h2 .n {
+    display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--code); font-size: 12px; color: var(--muted);
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, select, label.file {
+    font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--text); cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  label.file input { display: none; }
+  .status { color: var(--muted); font-size: 13px; margin-top: 8px; min-height: 1.5em; }
+  .status.err { color: var(--bad); }
+  progress { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+  .stat { background: var(--code); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 12px; }
+  .players { display: grid; gap: 8px; margin-top: 12px; }
+  .players div { display: grid; grid-template-columns: 80px 1fr; align-items: center; gap: 8px; }
+  audio { width: 100%; }
+  canvas { width: 100%; height: 120px; display: block; margin-top: 12px; background: var(--code); border-radius: 8px; }
+  ul.tests { list-style: none; padding: 0; margin: 10px 0 0; }
+  ul.tests li { padding: 4px 0; border-bottom: 1px solid var(--line); display: flex; gap: 8px; }
+  ul.tests .ok { color: var(--ok); } ul.tests .bad { color: var(--bad); }
+  ul.tests small { color: var(--muted); margin-left: auto; text-align: right; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .hidden { display: none; }
+  @media (max-width: 520px) { .players div { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mimi codec: WebAssembly test</h1>
+  <p class="sub">Runs the portable <code>mimi.h</code> C API compiled with Emscripten, in a Web Worker.
+    Audio is encoded in a streaming way and decoded one 80 ms packet at a time.</p>
+
+  <section>
+    <h2><span class="n">1</span>Models</h2>
+    <div class="row">
+      <button id="loadDefault" class="primary">Load from ../models/</button>
+      <label class="file">Pick .onnx files…<input id="modelFiles" type="file" accept=".onnx" multiple></label>
+    </div>
+    <div id="modelStatus" class="status">Not loaded. Serve the repository root (e.g. <code>python3 -m http.server</code>) after <code>wasm/build.sh</code> and <code>scripts/fetch_models.sh</code>.</div>
+    <progress id="modelProgress" class="hidden" max="1" value="0"></progress>
+  </section>
+
+  <section>
+    <h2><span class="n">2</span>Input audio</h2>
+    <div class="row">
+      <button id="useSample">JFK sample (11 s)</button>
+      <label class="file">Audio file…<input id="audioFile" type="file" accept="audio/*"></label>
+      <button id="record">Record 5 s from mic</button>
+    </div>
+    <div id="inputStatus" class="status">Any format the browser can decode; it is converted to 24 kHz mono.</div>
+  </section>
+
+  <section>
+    <h2><span class="n">3</span>Encode → decode</h2>
+    <div class="row">
+      <label for="chunk">Push audio in chunks of</label>
+      <select id="chunk">
+        <option value="480">20 ms (480 samples)</option>
+        <option value="1920" selected>80 ms (1 frame)</option>
+        <option value="0">one call</option>
+      </select>
+      <button id="run" class="primary" disabled>Run round trip</button>
+      <button id="selftest" disabled>Run self-test</button>
+    </div>
+    <progress id="runProgress" class="hidden" max="1" value="0"></progress>
+    <div id="runStatus" class="status"></div>
+    <div id="results" class="hidden">
+      <div class="stats" id="stats"></div>
+      <canvas id="wave" width="1600" height="240" aria-label="Waveforms: original and decoded"></canvas>
+      <div class="players">
+        <div><span>Original</span><audio id="origAudio" controls></audio></div>
+        <div><span>Decoded</span><audio id="decAudio" controls></audio></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="dlWav">Download decoded .wav</button>
+        <button id="dlTok">Download .mimi tokens</button>
+      </div>
+    </div>
+    <ul id="tests" class="tests"></ul>
+  </section>
+</main>
+
+<script>
+'use strict';
+const SR = 24000, FRAME = 1920;
+const $ = (id) => document.getElementById(id);
+
+// ---- worker RPC -----------------------------------------------------------
+const worker = new Worker('worker.js');
+let nextId = 1;
+const pending = new Map();
+worker.onmessage = (e) => {
+  const { id, ok, result, error, progress } = e.data;
+  const p = pending.get(id);
+  if (!p) return;
+  if (progress) { p.onProgress && p.onProgress(progress); return; }
+  pending.delete(id);
+  ok ? p.resolve(result) : p.reject(new Error(error));
+};
+worker.onerror = (e) => setStatus('modelStatus', `Worker failed to start: ${e.message || 'is wasm/mimi.js built?'}`, true);
+function call(cmd, args, onProgress, transfer = []) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject, onProgress });
+    worker.postMessage({ id, cmd, args }, transfer);
+  });
+}
+
+// ---- state / helpers --------------------------------------------------------
+let modelsReady = false, input = null, last = null;
+function setStatus(id, text, err = false) { const el = $(id); el.textContent = text; el.classList.toggle('err', err); }
+function refresh() { $('run').disabled = !(modelsReady && input); $('selftest').disabled = !(modelsReady && input); }
+const fmtMB = (b) => (b / 1048576).toFixed(0) + ' MB';
+
+async function fetchWithProgress(url, onBytes) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const total = +res.headers.get('content-length') || 0;
+  const reader = res.body.getReader();
+  const parts = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length; onBytes(got, total);
+  }
+  const out = new Uint8Array(got); let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out.buffer;
+}
+
+async function initModels(enc, dec) {
+  setStatus('modelStatus', 'Creating ONNX Runtime sessions…');
+  const r = await call('init', { enc, dec }, null, [enc, dec]);
+  modelsReady = true; refresh();
+  setStatus('modelStatus', `Loaded: ${r.codebooks} codebooks, ${(r.loadMs / 1000).toFixed(1)} s, wasm heap ${r.heapMB.toFixed(0)} MB.`);
+}
+
+$('loadDefault').onclick = async () => {
+  const bar = $('modelProgress'); bar.classList.remove('hidden');
+  try {
+    const sizes = [0, 0], totals = [0, 0];
+    const upd = () => { const t = totals[0] + totals[1]; bar.value = t ? (sizes[0] + sizes[1]) / t : 0;
+      setStatus('modelStatus', `Downloading models… ${fmtMB(sizes[0] + sizes[1])}${t ? ' / ' + fmtMB(t) : ''}`); };
+    const [enc, dec] = await Promise.all(['encoder', 'decoder'].map((n, i) =>
+      fetchWithProgress(`../models/${n}_model.onnx`, (g, t) => { sizes[i] = g; totals[i] = t; upd(); })));
+    await initModels(enc, dec);
+  } catch (e) { setStatus('modelStatus', e.message, true); }
+  bar.classList.add('hidden');
+};
+
+$('modelFiles').onchange = async (e) => {
+  const files = [...e.target.files];
+  const enc = files.find((f) => /enc/i.test(f.name)), dec = files.find((f) => /dec/i.test(f.name));
+  if (!enc || !dec) { setStatus('modelStatus', 'Select both encoder_model.onnx and decoder_model.onnx.', true); return; }
+  try { await initModels(await enc.arrayBuffer(), await dec.arrayBuffer()); }
+  catch (err) { setStatus('modelStatus', err.message, true); }
+};
+
+// ---- input audio --------------------------------------------------------------
+async function toMono24k(arrayBuffer) {
+  const tmp = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = await tmp.decodeAudioData(arrayBuffer);
+  tmp.close();
+  const off = new OfflineAudioContext(1, Math.ceil(buf.duration * SR), SR);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const r = await off.startRendering();
+  return new Float32Array(r.getChannelData(0));
+}
+
+function setInput(pcm, label) {
+  input = pcm; refresh();
+  setStatus('inputStatus', `${label}: ${(pcm.length / SR).toFixed(2)} s, ${pcm.length} samples at 24 kHz mono.`);
+  $('origAudio').src = URL.createObjectURL(wavBlob(pcm));
+}
+
+$('useSample').onclick = async () => {
+  try { setInput(await toMono24k(await fetchWithProgress('../samples/jfk_24k.wav', () => {})), 'JFK sample'); }
+  catch (e) { setStatus('inputStatus', e.message, true); }
+};
+$('audioFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { setInput(await toMono24k(await f.arrayBuffer()), f.name); }
+  catch (err) { setStatus('inputStatus', `Cannot decode ${f.name}: ${err.message}`, true); }
+};
+$('record').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const rec = new MediaRecorder(stream); const chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start(); $('record').disabled = true;
+    for (let s = 5; s > 0; s--) { setStatus('inputStatus', `Recording… ${s}`); await new Promise((r) => setTimeout(r, 1000)); }
+    rec.stop(); await done; stream.getTracks().forEach((t) => t.stop());
+    setInput(await toMono24k(await new Blob(chunks).arrayBuffer()), 'Microphone');
+  } catch (e) { setStatus('inputStatus', `Recording failed: ${e.message}`, true); }
+  $('record').disabled = false;
+};
+
+// ---- run ----------------------------------------------------------------------
+$('run').onclick = async () => {
+  const chunkSel = +$('chunk').value, chunk = chunkSel || input.length;
+  const bar = $('runProgress'); bar.classList.remove('hidden'); bar.value = 0;
+  $('run').disabled = $('selftest').disabled = true;
+  try {
+    const r = await call('roundtrip', { pcm: input, chunk }, (p) => {
+      bar.value = (p.stage === 'encode' ? 0 : 0.5) + 0.5 * p.done / p.total;
+      setStatus('runStatus', `${p.stage === 'encode' ? 'Encoding' : 'Decoding'}… frame ${p.done} / ${p.total}`);
+    });
+    last = r;
+    const secs = input.length / SR, frames = r.tokens.length / r.codebooks;
+    const kbps = r.codebooks * 11 * 12.5 / 1000;
+    const stats = [
+      [frames, 'frames (80 ms each)'],
+      [kbps.toFixed(2) + ' kbit/s', `${r.codebooks} codebooks × 11 bit × 12.5 Hz`],
+      [(Math.ceil(frames * r.codebooks * 11 / 8) / 1024).toFixed(1) + ' KiB', 'bit-packed tokens'],
+      [(secs / (r.encMs / 1000)).toFixed(2) + '×', 'encode speed (real time)'],
+      [(secs / (r.decMs / 1000)).toFixed(2) + '×', 'decode speed, per packet'],
+      [(r.decMs / frames).toFixed(1) + ' ms', 'decode time per 80 ms packet'],
+    ];
+    $('stats').innerHTML = stats.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join('');
+    $('decAudio').src = URL.createObjectURL(wavBlob(r.out.subarray(0, input.length)));
+    drawWaves(input, r.out);
+    $('results').classList.remove('hidden');
+    setStatus('runStatus', `Done in ${((r.encMs + r.decMs) / 1000).toFixed(1)} s.` +
+      (secs / (r.decMs / 1000) < 1 ? ' Decoding is slower than real time on this device.' : ''));
+  } catch (e) { setStatus('runStatus', e.message, true); }
+  bar.classList.add('hidden'); refresh();
+};
+
+$('selftest').onclick = async () => {
+  $('run').disabled = $('selftest').disabled = true;
+  setStatus('runStatus', 'Running self-test…');
+  try {
+    const { results } = await call('selftest', { pcm: input });
+    $('tests').innerHTML = results.map((t) =>
+      `<li><span class="${t.pass ? 'ok' : 'bad'}">${t.pass ? '✓' : '✗'}</span>${t.name}<small>${t.detail}</small></li>`).join('');
+    const failed = results.filter((t) => !t.pass).length;
+    setStatus('runStatus', failed ? `${failed} check(s) failed.` : `All ${results.length} checks passed.`, failed > 0);
+  } catch (e) { setStatus('runStatus', e.message, true); }
+  refresh();
+};
+
+$('dlWav').onclick = () => last && download(wavBlob(last.out.subarray(0, input.length)), 'decoded.wav');
+$('dlTok').onclick = () => {
+  if (!last) return;
+  const K = last.codebooks, F = last.tokens.length / K;
+  const b = new DataView(new ArrayBuffer(12 + 2 * F * K));
+  [77, 73, 77, 73].forEach((c, i) => b.setUint8(i, c));            // "MIMI", same format as mimi_cli
+  b.setUint32(4, K, true); b.setUint32(8, F, true);
+  last.tokens.forEach((t, i) => b.setUint16(12 + 2 * i, t, true));
+  download(new Blob([b.buffer]), 'tokens.mimi');
+};
+
+// ---- utils ----------------------------------------------------------------------
+function wavBlob(pcm) {
+  const b = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const str = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); b.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt ');
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, SR, true); b.setUint32(28, SR * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  str(36, 'data'); b.setUint32(40, pcm.length * 2, true);
+  for (let i = 0; i < pcm.length; i++) b.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
+  return new Blob([b.buffer], { type: 'audio/wav' });
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+}
+function drawWaves(a, b) {
+  const c = $('wave'), g = c.getContext('2d'), W = c.width, H = c.height, css = getComputedStyle(document.documentElement);
+  g.clearRect(0, 0, W, H);
+  const lane = (x, y0, color) => {
+    g.fillStyle = color; const step = x.length / W;
+    for (let i = 0; i < W; i++) {
+      let lo = 0, hi = 0;
+      for (let j = Math.floor(i * step); j < Math.min(x.length, (i + 1) * step); j++) { lo = Math.min(lo, x[j]); hi = Math.max(hi, x[j]); }
+      g.fillRect(i, y0 + H / 4 - hi * H / 4, 1, Math.max(1, (hi - lo) * H / 4));
+    }
+  };
+  lane(a, 0, css.getPropertyValue('--muted'));
+  lane(b.subarray(0, a.length), H / 2, css.getPropertyValue('--accent'));
+}
+</script>
+</body>
+</html>

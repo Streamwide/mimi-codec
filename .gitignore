@@ -1,0 +1,12 @@
+# Build trees
+/build*/
+
+# ONNX Runtime wasm source/build tree (wasm/build_ort.sh now defaults to ~/ort-wasm)
+/onnxruntime-wasm/
+
+# Models: fetch with scripts/fetch_models.sh
+/models/
+
+# wasm build outputs: rebuild with wasm/build.sh
+/wasm/mimi.js
+/wasm/mimi.wasm
