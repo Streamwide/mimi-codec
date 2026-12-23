@@ -152,15 +152,3 @@ python3 -m http.server 8000            # from the repository root
 # open http://localhost:8000/wasm/
 ```
 
-## Status
-
-| Platform | State |
-|---|---|
-| Linux x86-64 | built and tested with ORT 1.32.0 (latest) and 1.20.1 (`ONNXRUNTIME_ROOT`): `mimi_test` passes, real speech round-trips. Compiles against Debian 13 `libonnxruntime-dev` 1.21 (not run here: needs glibc 2.38) |
-| Android | CMake package lookup checked against the 1.20.0 AAR; not compiled (no NDK here) |
-| iOS | not compiled (no Xcode here) |
-| WebAssembly | `wasm/build_ort.sh` built the ONNX Runtime 1.27.1 wasm lib on a user machine; 1.32.0 not built yet. `mimi_web` link not yet confirmed. Test page JS checked against a mock module |
-
-Speed on the 8-core Linux test machine with ORT 1.32.0: encode 7.2× real time,
-decode in 80 ms packets 7.1× real time (1.20.1: 6× and 3.8×). Check this on the slowest phone you target. A
-single-threaded wasm build will be slower.
